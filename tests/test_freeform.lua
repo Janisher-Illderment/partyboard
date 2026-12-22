@@ -147,3 +147,23 @@ for _, text in ipairs({ 'ty for pt', 'thanks for the party everyone', 'gz on you
     eq(m.parse(text), nil, 'neither: ' .. text)
 end
 eq(pick('ty all, dunes pt full', 'have', 'size'), { have = 6, size = 6 }, 'thanks and full')
+
+-- A job that looks for more people is a group, even next to a known content.
+for _, text in ipairs({ 'WHM LF any DD for merits', 'WHM LF good DD for merits', 'BRD LF another sam merits', 'PLD LF few more dunes',
+    'WHM LF last dd dynamis', 'SAM LF salvage 3/6', 'SAM LF salvage @2' }) do
+    eq(pick(text, 'kind'), { kind = 'LFM' }, 'a group looking for more: ' .. text)
+end
+for _, text in ipairs({ '75 SAM LF merits', '75 SAM LF any merits', 'BRD 50 looking for shadow lord' }) do
+    eq(pick(text, 'kind'), { kind = 'LFG' }, 'a player looking for a content: ' .. text)
+end
+
+-- "No longer need" is not asking.
+for _, text in ipairs({ 'exp party full, no longer need a healer', 'dynamis pt full ty, no need dd', 'pt full, no longer looking for brd',
+    "merit pt full now don't need more", 'pt is full thanks all who were looking for more' }) do
+    eq(pick(text, 'have', 'size'), { have = 6, size = 6 }, 'full: ' .. text)
+end
+
+for _, text in ipairs({ 'TY all! BCNM40 need WHM', 'thanks for waiting, exp pt need healer', "What's up Jeuno! Dynamis need BRD",
+    'How about dynamis? need BRD' }) do
+    eq(pick(text, 'kind'), { kind = 'LFM' }, 'a group after a greeting: ' .. text)
+end

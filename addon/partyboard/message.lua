@@ -111,19 +111,27 @@ local function seeks_party(text)
     return false
 end
 
--- "75 SAM LF merits": a job that looks for a known content, and not for another job.
-local function offers_job(text, category)
-    local job, rest = text:gsub('%f[%a]an? ', ''):match('^%d*%s*(%a+)[%a/]*%s*%d*%s+(.*)$')
-    if not category or not job or not keywords.jobs[job] then return false end
-    for _, start in ipairs({ 'lf', 'looking for', 'looking to join', 'seeking' }) do
-        local word = rest:match('^' .. start .. ' (%a+)')
-        if word then return not job_of(word) and not keywords.wanted[word] and not has_any(word, keywords.teleport, true) end
+local function starts_with_content(text)
+    for _, entry in ipairs(keywords.contents) do
+        if text:find('^' .. entry[1] .. '%f[%W]') then return true end
     end
     return false
 end
 
--- "need 2 DD", "looking for WHM", "seeking 2 more", but not "need a teleport".
+-- "75 SAM LF merits": a job that looks for a known content. With slots, or with anything else in between, it is a group.
+local function offers_job(text, category)
+    local job, rest = text:gsub('%f[%a]an? ', ''):match('^%d*%s*(%a+)[%a/]*%s*%d*%s+(.*)$')
+    if not category or not job or not keywords.jobs[job] or text:find('%d/%d') or text:find('@ ?%d') then return false end
+    for _, start in ipairs({ 'lf', 'looking for', 'looking to join', 'seeking' }) do
+        local target = rest:match('^' .. start .. ' (.+)$')
+        if target then return starts_with_content((target:gsub('^any ', ''))) end
+    end
+    return false
+end
+
+-- "need 2 DD", "looking for WHM", "seeking 2 more", but not "need a teleport" or "no longer need WHM".
 local function asks_for_job(text)
+    for _, negated in ipairs(keywords.negated) do text = text:gsub('%f[%a]' .. negated .. '%f[%A]', ' ') end
     text = text:gsub('%f[%a]an? ', '')
     for _, start in ipairs({ 'need', 'looking for', 'seeking' }) do
         local word = text:match('%f[%a]' .. start .. '[%s%d]+(%a+)')
@@ -231,7 +239,7 @@ local function parse_free(text)
         and not (category and (ad.size or asks_for_job(text) or has_any(text, keywords.group))) then return nil end
     -- A full group leaves the board.
     if not says_kind and not ad.size and not asks_for_job(text) and has_any(text, keywords.full) then set_slots(ad, 6, 6) end
-    if not says_kind and not ad.size and is_chatter(text) then return nil end
+    if not says_kind and not ad.size and is_chatter(text) and not asks_for_job(text) then return nil end
     ad.kind = is_player and 'LFG' or find_kind(text, category, ad.size ~= nil)
     if not ad.kind then return nil end
     find_levels(ad, text)

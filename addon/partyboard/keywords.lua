@@ -52,6 +52,7 @@ keywords.wanted = {
 }
 keywords.members = { 'lf%d*m', 'looking for members', 'looking for group members' }
 keywords.group = { 'pt', 'party' }
+keywords.negated = { 'no longer need', 'no longer looking for', 'not looking for', 'were looking for', 'no need', "don'?t need" }
 keywords.full = { 'pt full', 'pt is full', 'party full', 'party is full' }
 
 -- They only make a group next to a known content.
