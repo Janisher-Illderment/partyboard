@@ -24,11 +24,17 @@ function board:put(sender, zone, raw, ad, now)
     self.entries = kept
 end
 
+-- What the row shows counts too: "whm" also finds a yell that says "white mage".
+local function has_text(entry, text)
+    local shown = table.concat({ entry.raw, entry.sender, entry.content or '', table.concat(entry.jobs or {}, ' ') }, '\n')
+    return shown:lower():find(text:lower(), 1, true) ~= nil
+end
+
 local function matches(entry, filter)
     local level, text = filter.level, filter.text
     return (not filter.category or entry.category == filter.category)
         and (not level or not entry.lvMin or (level >= entry.lvMin and level <= (entry.lvMax or level)))
-        and (not text or entry.raw:lower():find(text:lower(), 1, true) ~= nil)
+        and (not text or has_text(entry, text))
 end
 
 function board:list(kind, filter, now, ttl)

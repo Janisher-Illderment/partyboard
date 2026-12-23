@@ -1,11 +1,11 @@
--- Records every call and lets a test press buttons and fill in fields by label.
+-- Records every call and lets a test click options and fill in fields by label. There is no Button: one would be an error.
 local CLOSES = {
-    Begin = 'End', BeginChild = 'EndChild', BeginTabBar = 'EndTabBar', BeginTabItem = 'EndTabItem',
-    BeginTable = 'EndTable', BeginCombo = 'EndCombo', BeginTooltip = 'EndTooltip', BeginDisabled = 'EndDisabled',
+    Begin = 'End', BeginTabBar = 'EndTabBar', BeginTabItem = 'EndTabItem',
+    BeginTable = 'EndTable', BeginCombo = 'EndCombo', BeginTooltip = 'EndTooltip',
     PushID = 'PopID', PushStyleColor = 'PopStyleColor', PushStyleVar = 'PopStyleVar', PushTextWrapPos = 'PopTextWrapPos', PushFont = 'PopFont',
 }
--- These need their End call even when Begin returned false.
-local ALWAYS = { Begin = true, BeginChild = true }
+-- This one needs its End call even when it returned false.
+local ALWAYS = { Begin = true }
 
 -- Checked against the libraries of Ashita 4.3.1.2: a name missing here fails the test.
 for name in ([[Border ChildBg Button ButtonActive ButtonHovered FrameBg FrameBgActive FrameBgHovered Header HeaderActive
@@ -18,15 +18,15 @@ for _, name in ipairs({ 'TableColumnFlags_WidthStretch', 'TableColumnFlags_Width
 end
 ImGuiTableColumnFlags_WidthFixed, ImGuiSliderFlags_AlwaysClamp = 'fixed', 'clamp'
 local PLAIN = {}
-for name in ([[End EndTabBar EndTabItem EndTable EndCombo EndTooltip EndDisabled PopID PopStyleColor PopTextWrapPos
-    BeginDisabled PopFont PopStyleVar PushID PushStyleColor PushStyleVar PushTextWrapPos SameLine Separator SetNextItemWidth SetNextWindowBgAlpha
+for name in ([[End EndTabBar EndTabItem EndTable EndCombo EndTooltip PopID PopStyleColor PopTextWrapPos
+    PopFont PopStyleVar PushID PushStyleColor PushStyleVar PushTextWrapPos SameLine SetNextItemWidth SetNextWindowBgAlpha
     SetNextWindowSize TableHeadersRow TableNextColumn TableNextRow TableSetupColumn TableSetupScrollFreeze
     TextUnformatted]]):gmatch('%S+') do PLAIN[name] = true end
 
 local stub = {}
 
 function stub.new()
-    local gui = { tab = 'Groups', typed = {}, calls = {}, stack = {}, unbalanced = false, disabled = {} }
+    local gui = { tab = 'Groups', typed = {}, calls = {}, stack = {}, unbalanced = false }
     local special = {}
 
     local function closed(name) return function() return gui.closed ~= name end end
@@ -42,11 +42,7 @@ function stub.new()
     special.PushFont = function() end
     special.GetFontSize = function() return 16 end
     special.AddFontFromFileTTF = function(path) gui.loaded = (gui.loaded or 0) + 1; return 'font:' .. path:match('[^\\]+$') end
-    local function press(label)
-        if gui.is_disabled then gui.disabled[label] = true; return false end
-        return gui.press == label
-    end
-    special.Button, special.Selectable = press, press
+    special.Selectable = function(label) return gui.press == label end
     local function field(label, value)
         gui.edited = gui.typed[label] ~= nil
         if gui.edited then value[1], gui.typed[label] = gui.typed[label], nil end
@@ -64,8 +60,6 @@ function stub.new()
         return function(...)
             gui.calls[#gui.calls + 1] = { name, ... }
             local result = special[name] and special[name](...)
-            if name == 'BeginDisabled' then gui.is_disabled = (...) ~= false end
-            if name == 'EndDisabled' then gui.is_disabled = false end
             local close = CLOSES[name]
             if close and (result ~= false or ALWAYS[name]) then gui.stack[#gui.stack + 1] = close end
             if name:find('^End') or name:find('^Pop') then
@@ -82,11 +76,11 @@ function stub.new()
     local ui = require('ui')
     gui.load_fonts = ui.load_fonts
     function gui.render(state)
-        gui.calls, gui.disabled = {}, {}
-        local action = ui.render(state)
+        gui.calls = {}
+        local changed = ui.render(state)
         gui.press, gui.combo = nil, nil
         if #gui.stack > 0 then gui.unbalanced = true end
-        return action
+        return changed
     end
 
     -- Every drawing call that received exactly this text.

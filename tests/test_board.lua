@@ -20,6 +20,14 @@ eq(b:list('LFM', { category='BCNM' }, 610, TTL)[1].sender, 'Cid', 'by category')
 eq(#b:list('LFM', { level=14 }, 610, TTL), 2, 'unknown level is kept')
 eq(b:list('LFM', { text='whm' }, 610, TTL)[1].sender, 'Cid', 'text searches the raw message')
 eq(#b:list('LFM', { text='%' }, 610, TTL), 0, 'text is literal, not a pattern')
+do
+    local c = board.new()
+    c:put('Ann', 'Norg', 'dunes pt need white mage', ad{ content='Valkurm Dunes', jobs={ 'WHM', 'TANK' } }, 0)
+    for _, text in ipairs({ 'whm', 'tank', 'valkurm', 'ann', 'white mage' }) do
+        eq(#c:list('LFM', { text=text }, 0, TTL), 1, 'text also searches what the row shows: ' .. text)
+    end
+    eq(#c:list('LFM', { text='brd' }, 0, TTL), 0, 'and nothing else')
+end
 eq(b:list('LFM', {}, 610, TTL)[1].sender, 'Eve', 'newest first')
 
 eq(board.shade(0, TTL), 0, 'white'); eq(board.shade(299, TTL), 0, 'still white')

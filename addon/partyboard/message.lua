@@ -1,7 +1,7 @@
--- Turns a yell into a listing and a listing into a yell. No Ashita dependencies.
+-- Turns a yell into a listing. No Ashita dependencies.
 local keywords = require('keywords')
 
-local message = { MAX_BYTES = 120, categories = { 'XP', 'Missions', 'BCNM', 'Endgame', 'Other' } }
+local message = { categories = { 'XP', 'Missions', 'BCNM', 'Endgame', 'Other' } }
 
 local MAX_LEVEL = 75
 local CATEGORIES = {}
@@ -29,11 +29,6 @@ end
 local function set_slots(ad, have, size)
     have, size = tonumber(have), tonumber(size)
     if size >= 2 and size <= 18 and have <= size then ad.have, ad.size = have, size end
-end
-
--- ImGui works in UTF-8 and the game in Shift-JIS: only ASCII is the same in both.
-function message.is_plain(text)
-    return not text:find('[\128-\255]')
 end
 
 local function read_field(ad, field, first)
@@ -252,32 +247,6 @@ function message.parse(text)
     -- Auto-translated phrases arrive wrapped in braces.
     text = text:gsub('[{}]', ' ')
     return parse_format(text) or parse_free(text)
-end
-
-function message.compose(ad)
-    local content = trim(ad.content or '')
-    local jobs = table.concat(ad.jobs or {}, ', '):upper()
-    local fields = { string.format('[%s] %s', tostring(ad.kind), tostring(ad.category)), content }
-    if ad.lvMin or ad.lvMax then
-        local low, high = tostring(ad.lvMin), tostring(ad.lvMax)
-        fields[#fields + 1] = 'Lv' .. (low == high and low or low .. '-' .. high)
-    end
-    if ad.have or ad.size then
-        fields[#fields + 1] = tostring(ad.have) .. '/' .. tostring(ad.size)
-    end
-    if jobs ~= '' then fields[#fields + 1] = (ad.kind == 'LFM' and 'need ' or '') .. jobs end
-
-    local text = table.concat(fields, ' | ')
-    if content == '' or text:find('[%c{}]') or not message.is_plain(text) then return nil, 'invalid' end
-    -- Reading it back catches bad numbers, separators and fields that look like another one.
-    local back = parse_format(text)
-    if not back or back.kind ~= ad.kind or back.category ~= ad.category or back.content ~= content
-        or back.lvMin ~= ad.lvMin or back.lvMax ~= ad.lvMax or back.have ~= ad.have or back.size ~= ad.size
-        or table.concat(back.jobs or {}, ', ') ~= jobs or #(back.jobs or {}) ~= #(ad.jobs or {}) then
-        return nil, 'invalid'
-    end
-    if #text > message.MAX_BYTES then return nil, 'too_long', #text end
-    return text
 end
 
 return message

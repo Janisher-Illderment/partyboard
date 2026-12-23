@@ -1,16 +1,16 @@
 local stub = require('ashita_stub')
 local YELL, LFM = 26, '[LFM] XP | Qufim | Lv22-24 | 4/6 | need WHM, TANK'
 
--- `ui` stands in for the window: it keeps the state and returns the action set by the test.
+-- `ui` stands in for the window: it keeps the state and says that a setting changed when the test asks for it.
 local function start()
     local ui = {}
     ui.load_fonts = function() ui.fonts_loaded = (ui.fonts_loaded or 0) + 1 end
     ui.render = function(state)
         ui.state = state
         if ui.fail then error('boom') end
-        local action = ui.action
-        ui.action = nil
-        return action
+        local changed = ui.changed
+        ui.changed = nil
+        return changed
     end
     local game = stub.load(ui)
     game.fire('command', { command = '/pb' })
@@ -20,11 +20,6 @@ end
 
 local function groups(game, ui) return ui.state.board:list('LFM', {}, game.time, 1200) end
 local function players(game, ui) return ui.state.board:list('LFG', {}, game.time, 1200) end
-
-local function act(game, ui, action)
-    ui.action = action
-    game.fire('d3d_present')
-end
 
 do
     local game, ui = start()
@@ -45,7 +40,6 @@ do
     game.fire('packet_in', stub.incoming(YELL, 246, '', LFM .. '\0'))
     game.fire('packet_in', stub.incoming(YELL, 246, 'Ev /yell', LFM .. '\0'))
     game.fire('packet_in', stub.incoming(YELL, 246, 'Fay', '\0'))
-    game.fire('packet_out', { id = 0x0B5, data = '\181\0\0\0\26', size = 5 })
     eq(#groups(game, ui), 2, 'broken packets are ignored')
 
     game.fire('packet_in', stub.incoming(YELL, 999, 'Gus', '\30\2[LFM] XP |\n Quf\7im | Lv22\0junk'))
@@ -59,62 +53,34 @@ end
 
 do
     local game, ui = start()
-    eq(ui.state.cooldownLeft, 0, 'no cooldown at first')
     eq(ui.fonts_loaded, 1, 'fonts are loaded once, with the addon')
-    game.fire('packet_out', stub.outgoing(0, LFM .. '\0'))
-    game.fire('d3d_present')
-    eq({ #groups(game, ui), ui.state.cooldownLeft }, { 0, 0 }, 'outgoing say is ignored')
-    game.fire('packet_out', stub.outgoing(YELL, LFM .. '\0'))
-    game.fire('d3d_present')
-    eq({ groups(game, ui)[1].sender, ui.state.cooldownLeft }, { 'Me', 300 }, 'own yell is listed and starts the cooldown')
-    game.time = 1100
-    game.fire('d3d_present')
-    eq(ui.state.cooldownLeft, 200, 'cooldown counts down')
-    game.time = 500
-    game.fire('d3d_present')
-    eq(ui.state.cooldownLeft, 300, 'clock going back never exceeds the cooldown')
-    game.time = 800
-    game.fire('d3d_present')
-    eq(ui.state.cooldownLeft, 0, 'and it still ends')
-    eq({ ui.state.name, ui.state.job, ui.state.level, ui.state.now }, { 'Me', 'WHM', 22, 800 }, 'player data reaches the window')
+    local events = {}
+    for name in pairs(game.events) do events[#events + 1] = name end
+    table.sort(events)
+    eq(events, { 'command', 'd3d_present', 'load', 'packet_in', 'unload' }, 'only these events are used')
+    local incoming = stub.incoming(YELL, 246, 'Ann', LFM .. '\0')
+    local before = incoming.data
+    game.fire('packet_in', incoming)
+    eq({ incoming.data == before, incoming.blocked, incoming.data_modified }, { true }, 'packets are not changed or blocked')
 end
 
-do
-    local game, ui = start()
-    game.fire('packet_out', stub.outgoing(YELL, 'hello\0'))
-    game.fire('d3d_present')
-    eq({ #groups(game, ui), ui.state.cooldownLeft }, { 0, 300 }, 'any own yell starts the cooldown')
+-- The addon must not be able to talk: none of Ashita's ways to send commands, packets or text, no clipboard and no network.
+local modules, pending = {}, { 'partyboard' }
+while #pending > 0 do
+    local name = table.remove(pending)
+    local handle = not modules[name] and io.open('addon/partyboard/' .. name .. '.lua')
+    if handle then
+        modules[name] = handle:read('*a'):lower()
+        handle:close()
+        for required in modules[name]:gmatch("require%('(%a+)'%)") do pending[#pending + 1] = required end
+    end
 end
-
-do
-    local game = start()
-    for i = 1, 50 do game.fire('packet_in', stub.incoming(YELL, 246, 'P' .. ('x'):rep(i % 14), LFM .. '\0')) end
-    for _ = 1, 100 do game.fire('d3d_present') end
-    eq(#game.sent, 0, 'nothing is sent without a click')
-end
-
-do
-    local game, ui = start()
-    act(game, ui, { type = 'yell', text = ('x'):rep(121) })
-    act(game, ui, { type = 'yell', text = 'a\n/shout b' })
-    act(game, ui, { type = 'yell', text = '' })
-    act(game, ui, { type = 'yell', text = 'Caf\195\169' })
-    eq(#game.sent, 0, 'long, multi-line, empty and accented yells are refused')
-    act(game, ui, { type = 'yell', text = LFM })
-    act(game, ui, { type = 'yell', text = LFM })
-    eq(game.sent, { { 1, '/yell ' .. LFM } }, 'one click, one yell, none during the cooldown')
-end
-
-do
-    local game, ui = start()
-    act(game, ui, { type = 'tell', to = 'Ann', text = 'hi' })
-    eq(game.sent, { { 1, '/tell Ann hi' } }, 'tell is sent')
-    for _, to in ipairs({ 'Ann /shout', '<t>', '', 'Ann\n' }) do act(game, ui, { type = 'tell', to = to, text = 'hi' }) end
-    act(game, ui, { type = 'tell', to = 'Ann', text = ' \n ' })
-    act(game, ui, { type = 'tell', to = 'Ann', text = 'se\195\177or' })
-    eq(#game.sent, 1, 'bad names and empty tells are refused')
-    act(game, ui, { type = 'tell', to = 'Ann', text = 'a\r\n/shout b' })
-    eq(game.sent[2], { 1, '/tell Ann a /shout b' }, 'line breaks become a space')
+for _, name in ipairs({ 'partyboard', 'ui', 'board', 'message', 'keywords', 'themes' }) do ok(modules[name], name .. '.lua is checked') end
+for name, code in pairs(modules) do
+    for _, word in ipairs({ 'queuecommand', 'executescript', 'queuepacket', 'addoutgoing', 'addincoming', 'packet_out', 'text_out', 'clipboard',
+        'setinputtext', 'socket', 'ffi', '/yell', '/tell', '/shout', 'popen', 'os.execute', 'loadstring', 'data_modified' }) do
+        eq(code:find(word, 1, true), nil, name .. '.lua does not use ' .. word)
+    end
 end
 
 do
@@ -132,23 +98,19 @@ end
 
 do
     local game, ui = start()
-    game.fire('packet_out', stub.outgoing(YELL, LFM .. '\0'))
-    game.name = ''
+    game.fire('packet_in', stub.incoming(YELL, 246, 'Ann', LFM .. '\0'))
+    game.switch_settings({ ttl_minutes = 999, opacity = 0, theme = 'gone', font_size = 'x' })
     game.fire('d3d_present')
-    game.name = 'Me'
-    game.fire('d3d_present')
-    eq(ui.state.cooldownLeft, 300, 'zoning or relogging the same character keeps the cooldown')
-    game.name = 'Alt'
-    game.switch_settings({ ttl_minutes = 999, cooldown_seconds = 'x', opacity = 0, theme = 'gone', font_size = 99 })
-    game.fire('d3d_present')
-    eq({ #groups(game, ui), ui.state.cooldownLeft }, { 1, 0 }, 'another character keeps the board and resets the cooldown')
-    eq(ui.state.settings, { ttl_minutes = 60, cooldown_seconds = 300, opacity = 0.3, theme = 'Classic blue', font = 'Default', font_size = 24 }, 'settings from disk are checked')
+    eq(#groups(game, ui), 1, 'another character keeps the board')
+    eq(ui.state.settings, { ttl_minutes = 60, opacity = 0.3, theme = 'Classic blue', font = 'Default', font_size = 16 }, 'settings from disk are checked')
 end
 
 do
     local game, ui = start()
-    act(game, ui, { type = 'save' })
-    eq(game.saves, 1, 'save action writes the settings')
+    eq(game.saves, 0, 'drawing alone saves nothing')
+    ui.changed = true
+    game.fire('d3d_present')
+    eq(game.saves, 1, 'a changed setting is saved')
     ui.fail = true
     for _ = 1, 100 do game.fire('d3d_present') end
     eq(#game.printed, 1, 'a window error is reported once')

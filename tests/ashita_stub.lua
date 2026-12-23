@@ -1,4 +1,4 @@
--- Minimal stand-in for the parts of Ashita the addon touches.
+-- Minimal stand-in for the parts of Ashita the addon touches. Anything else, such as sending a command, is an error.
 local stub = {}
 
 string.strip_colors = function(s) return (s:gsub('[\30\31\127].', '')) end
@@ -8,27 +8,19 @@ function T(t) return t end
 
 -- Loads a fresh copy of the addon. `ui` replaces the window.
 function stub.load(ui)
-    local game = { events = {}, sent = {}, printed = {}, saves = 0, name = 'Me', time = 1000, job = 3, level = 22 }
+    local game = { events = {}, printed = {}, saves = 0, time = 1000 }
 
     addon = {}
     ashita = { events = { register = function(name, _, callback) game.events[name] = callback end } }
     AshitaCore = {
         GetChatManager = function() return {
-            QueueCommand = function(_, mode, command) game.sent[#game.sent + 1] = { mode, command } end,
             -- The real one resolves a phrase id; here one fixed phrase is enough.
             ParseAutoTranslate = function(_, text) return (text:gsub('\253\2\2\1\1\253', '\239\39Looking for Party\239\40')) end,
         } end,
         GetResourceManager = function() return {
             GetString = function(_, tbl, id)
-                return ({ ['zones.names'] = { [246] = 'Port Jeuno' }, ['jobs.names_abbr'] = { [3] = 'WHM' } })[tbl][id]
+                return ({ ['zones.names'] = { [246] = 'Port Jeuno' } })[tbl][id]
             end,
-        } end,
-        GetMemoryManager = function() return {
-            GetParty = function() return { GetMemberName = function() return game.name end } end,
-            GetPlayer = function() return {
-                GetMainJob = function() return game.job end,
-                GetMainJobLevel = function() return game.level end,
-            } end,
         } end,
     }
 
@@ -68,11 +60,6 @@ local function pad(s, size) return s .. ('\0'):rep(size - #s) end
 function stub.incoming(kind, zone, sender, text)
     local data = '\23\0\0\0' .. string.char(kind, 0, zone % 256, math.floor(zone / 256)) .. pad(sender, 15) .. text
     return { id = 0x017, data = data, size = #data }
-end
-
-function stub.outgoing(kind, text)
-    local data = '\181\0\0\0' .. string.char(kind, 0) .. text
-    return { id = 0x0B5, data = data, size = #data }
 end
 
 return stub

@@ -1,4 +1,4 @@
--- Draws the window and returns what the player clicked. Sends nothing itself.
+-- Draws the window. Returns true when a setting changed.
 local imgui = require('imgui')
 local message = require('message')
 local board = require('board')
@@ -8,8 +8,6 @@ local ui = {}
 
 local FILTERS = { 'All' }
 for _, name in ipairs(message.categories) do FILTERS[#FILTERS + 1] = name end
-local TYPES = { 'Group looking for members', 'Player looking for a party' }
-local KINDS = { [TYPES[1]] = 'LFM', [TYPES[2]] = 'LFG' }
 local COLUMNS = {
     LFM = { 'Category', 'Content', 'Level', 'Slots', 'Jobs', 'Player', 'Zone', 'Age' },
     LFG = { 'Category', 'Content', 'Level', 'Jobs', 'Player', 'Zone', 'Age' },
@@ -17,8 +15,6 @@ local COLUMNS = {
 -- Short columns: width in font sizes. The others share the room that is left.
 local FIXED = { Category = 5.2, Level = 3.6, Slots = 3.6, Age = 4.2 }
 local SHARES = { Content = 2.4, Jobs = 1.3, Player = 1.2, Zone = 2.6 }
-local MAX_TELL = 100
-local NOT_PLAIN = 'Use plain English characters.'
 
 local function theme_colours(t)
     local line = { t.edge[1], t.edge[2], t.edge[3], 0.35 }
@@ -44,12 +40,8 @@ local SHAPE = {
     { ImGuiStyleVar_FrameRounding, 3 }, { ImGuiStyleVar_FrameBorderSize, 1 },
 }
 
--- ImGui fields write into one-element tables. In number fields 0 means not set.
+-- ImGui fields write into one-element tables. Level 0 means any level.
 local filter = { category = 'All', level = { 0 }, text = { '' } }
-local form = {
-    type = TYPES[1], category = 'XP', content = { '' }, low = { 0 }, high = { 0 }, have = { 0 }, size = { 6 }, jobs = { '' },
-}
-local tell
 local fonts = {}
 local palette
 
@@ -66,26 +58,15 @@ local function choose(label, current, options)
     return current
 end
 
-local function set(value)
-    return value[1] > 0 and value[1] or nil
-end
-
 local function level_text(entry)
     if not entry.lvMin then return '' end
     if not entry.lvMax then return entry.lvMin .. '+' end
     return entry.lvMin == entry.lvMax and tostring(entry.lvMin) or entry.lvMin .. '-' .. entry.lvMax
 end
 
-local function first_tell(state, entry)
-    if entry.kind == 'LFG' then return 'Hi! Would you like to join us?' end
-    return string.format('Hi! Is there still room for a Lv%d %s?', state.level, state.job)
-end
-
 local function draw_row(state, entry, ttl)
     local age = state.now - entry.at
-    local selected = tell ~= nil and tell.to == entry.sender
-    -- The grey of old rows cannot be read on the colour of the selected one.
-    local shade, colour = selected and 0 or board.shade(age, ttl), { 0, 0, 0, 1 }
+    local shade, colour = board.shade(age, ttl), { 0, 0, 0, 1 }
     for i = 1, 3 do colour[i] = palette.text[i] + (palette.faded[i] - palette.text[i]) * shade end
     local cells = {
         Content = entry.content, Level = level_text(entry), Slots = entry.size and entry.have .. '/' .. entry.size,
@@ -96,10 +77,8 @@ local function draw_row(state, entry, ttl)
     imgui.PushStyleColor(ImGuiCol_Text, colour)
     imgui.TableNextRow()
     imgui.TableNextColumn()
-    if imgui.Selectable(entry.category, selected, ImGuiSelectableFlags_SpanAllColumns)
-        and not selected and entry.sender ~= state.name then
-        tell = { to = entry.sender, text = { first_tell(state, entry) } }
-    end
+    -- Selectable only makes the whole row react to the mouse. A click does nothing.
+    imgui.Selectable(entry.category, false, ImGuiSelectableFlags_SpanAllColumns)
     if imgui.IsItemHovered() and imgui.BeginTooltip() then
         imgui.PushTextWrapPos(400)
         text(entry.raw)
@@ -126,38 +105,17 @@ local function draw_filters()
     imgui.InputText('Search', filter.text, 64)
 end
 
-local function draw_tell()
-    local action
-    text('Tell to ' .. tell.to)
-    imgui.SetNextItemWidth(-1)
-    imgui.InputText('##tell', tell.text, MAX_TELL + 1)
-    local plain = message.is_plain(tell.text[1])
-    imgui.BeginDisabled(not plain)
-    local clicked = imgui.Button('Send tell')
-    imgui.EndDisabled()
-    if clicked and plain and tell.text[1]:find('%S') then
-        action = { type = 'tell', to = tell.to, text = tell.text[1] }
-    end
-    imgui.SameLine()
-    if imgui.Button('Cancel') or action then tell = nil end
-    if not plain then
-        imgui.SameLine()
-        text(NOT_PLAIN)
-    end
-    return action
-end
-
 local function draw_list(state, kind)
     draw_filters()
     local ttl = state.settings.ttl_minutes * 60
     local entries = state.board:list(kind, {
         category = filter.category ~= 'All' and filter.category or nil,
-        level = set(filter.level),
+        level = filter.level[1] > 0 and filter.level[1] or nil,
         text = filter.text[1],
     }, state.now, ttl)
 
     -- A negative height leaves that much room below the table.
-    local below = (tell and 3 or 0) + (#entries == 0 and 1 or 0)
+    local below = #entries == 0 and 1 or 0
     local flags = ImGuiTableFlags_RowBg + ImGuiTableFlags_BordersInnerH + ImGuiTableFlags_Resizable
         + ImGuiTableFlags_ScrollY + ImGuiTableFlags_SizingStretchProp
     if imgui.BeginTable('##list' .. kind, #COLUMNS[kind], flags, { 0, -below * imgui.GetFrameHeightWithSpacing() }) then
@@ -179,64 +137,6 @@ local function draw_list(state, kind)
         local hidden = #state.board:list(kind, {}, state.now, ttl) > 0
         text(hidden and 'No listings match the filters.' or 'No listings yet. Yells only arrive while you are in a city.')
     end
-    if tell then return draw_tell() end
-end
-
-local function form_ad()
-    local group, jobs = KINDS[form.type] == 'LFM', {}
-    for job in form.jobs[1]:gmatch('[^,]+') do
-        job = job:gsub('^%s+', ''):gsub('%s+$', '')
-        if job ~= '' then jobs[#jobs + 1] = job end
-    end
-    local have = group and set(form.have) or nil
-    return {
-        kind = KINDS[form.type], category = form.category, content = form.content[1],
-        lvMin = set(form.low) or set(form.high), lvMax = set(form.high) or set(form.low),
-        have = have, size = have and form.size[1], jobs = jobs,
-    }
-end
-
--- Why the yell cannot be sent, or nil when it can.
-local function blocked_reason(state, err, length)
-    if not form.content[1]:find('%S') then return 'Fill in the content, for example Qufim.' end
-    if not message.is_plain(form.content[1] .. form.jobs[1]) then return NOT_PLAIN end
-    if err == 'too_long' then return (length - message.MAX_BYTES) .. ' bytes too long' end
-    if err then return 'Check levels (1-75), members and size (2-18). Do not use | { } in the text.' end
-    if state.cooldownLeft > 0 then
-        return string.format('Wait %d:%02d before your next yell.', math.floor(state.cooldownLeft / 60), state.cooldownLeft % 60)
-    end
-end
-
-local function draw_post(state)
-    form.type = choose('Type', form.type, TYPES)
-    form.category = choose('Category', form.category, message.categories)
-    imgui.InputText('Content', form.content, 64)
-    imgui.InputInt('Min level', form.low)
-    imgui.InputInt('Max level', form.high)
-    if KINDS[form.type] == 'LFM' then
-        imgui.InputInt('Members', form.have)
-        imgui.InputInt('Size', form.size)
-    end
-    imgui.InputText('Jobs', form.jobs, 64)
-    text('Use 0 for anything you want to leave out. Separate jobs with commas.')
-    imgui.Separator()
-
-    local yell, err, length = message.compose(form_ad())
-    local reason = blocked_reason(state, err, length)
-    if yell then
-        imgui.PushTextWrapPos(0)
-        text(yell)
-        imgui.PopTextWrapPos()
-        text((message.MAX_BYTES - #yell) .. ' bytes left')
-    end
-    imgui.BeginDisabled(reason ~= nil)
-    local clicked = imgui.Button('Send yell')
-    imgui.EndDisabled()
-    if reason then
-        imgui.SameLine()
-        text(reason)
-    end
-    if clicked and not reason then return { type = 'yell', text = yell } end
 end
 
 local function draw_settings(state)
@@ -248,7 +148,6 @@ local function draw_settings(state)
         changed = imgui.IsItemDeactivatedAfterEdit() or changed
     end
     slider(imgui.SliderInt, 'Listing duration (minutes)', 'ttl_minutes', 5, 60, '%d')
-    slider(imgui.SliderInt, 'Wait between yells (seconds)', 'cooldown_seconds', 30, 900, '%d')
     slider(imgui.SliderFloat, 'Window opacity', 'opacity', 0.3, 1, '%.2f')
     slider(imgui.SliderInt, 'Font size', 'font_size', 12, 24, '%d')
     for _, combo in ipairs({ { 'Style', 'theme', themes.names }, { 'Font', 'font', themes.font_names } }) do
@@ -257,13 +156,12 @@ local function draw_settings(state)
         changed = changed or choice ~= state.settings[key]
         state.settings[key] = choice
     end
-    if changed then return { type = 'save' } end
+    return changed
 end
 
 local TABS = {
-    { 'Groups', function(state) return draw_list(state, 'LFM') end },
-    { 'Players', function(state) return draw_list(state, 'LFG') end },
-    { 'Post', draw_post },
+    { 'Groups', function(state) draw_list(state, 'LFM') end },
+    { 'Players', function(state) draw_list(state, 'LFG') end },
     { 'Settings', draw_settings },
 }
 
@@ -280,7 +178,7 @@ function ui.load_fonts()
 end
 
 function ui.render(state)
-    local action
+    local changed = false
     palette = themes.palettes[state.settings.theme]
     local colours = theme_colours(palette)
     for _, colour in ipairs(colours) do imgui.PushStyleColor(colour[1], colour[2]) end
@@ -292,7 +190,7 @@ function ui.render(state)
     if imgui.Begin('partyboard', state.open) and imgui.BeginTabBar('##tabs') then
         for _, tab in ipairs(TABS) do
             if imgui.BeginTabItem(tab[1]) then
-                action = tab[2](state) or action
+                changed = tab[2](state) or changed
                 imgui.EndTabItem()
             end
         end
@@ -302,7 +200,7 @@ function ui.render(state)
     imgui.PopFont()
     imgui.PopStyleVar(#SHAPE)
     imgui.PopStyleColor(#colours)
-    return action
+    return changed
 end
 
 return ui
